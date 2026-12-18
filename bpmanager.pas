@@ -3,7 +3,7 @@ unit bpmanager;
 interface
 
 uses
-  sysutils, debugwire;
+  sysutils, debugwire, log;
 
 type
   TBPType = (swbreak, hwbreak);
@@ -35,7 +35,7 @@ type
     HWBP: THwBp;
     FlashPagesWithBPs: array of TFlashPageBPs; // BPs grouped per flash page
     FDebugWire: TDebugWire;
-    FLogger: TLog;
+    FLogger: TLogger;
     FLoggingEnabled: boolean;
     FPageMask: dword;
     FPageOffsetMask: dword;
@@ -48,7 +48,7 @@ type
     procedure FCopyBP(const source: TBP; var dest: TBP);
     procedure FCopyFlashPageWithBPs(const soure: TFlashPageBPs; var dest: TFlashPageBPs);
   public
-    constructor Create(dw: TDebugWire; log:TLog);
+    constructor Create(dw: TDebugWire; log: TLogger);
     procedure AddBP(address: dword);
 
     procedure DeleteBP(address: dword);
@@ -67,8 +67,8 @@ implementation
 
 procedure TBPManager.FLog(s: string);
 begin
-  if FLoggingEnabled and Assigned(FLogger) then
-    FLogger(s);
+  if Assigned(FLogger) then
+    FLogger.Log(vRSP, s);
 end;
 
 procedure TBPManager.AddBP(address: dword);
@@ -208,7 +208,7 @@ begin
     FCopyBP(soure.BreakPoints[i], dest.BreakPoints[i]);
 end;
 
-constructor TBPManager.Create(dw: TDebugWire; log: TLog);
+constructor TBPManager.Create(dw: TDebugWire; log: TLogger);
 begin
   FDebugWire := dw;
   FLogger := log;

@@ -3,7 +3,7 @@ program dw_gdb;
 uses
   {$ifdef unix}cthreads,{$endif}
   serial, sysutils, serialutils, debugwire,
-  binutils, rsp, getopts;
+  binutils, rsp, getopts, log;
 
 const
   DefaultTcpPort = 1234;
@@ -16,8 +16,11 @@ var
   ID: integer;
   baud: integer = 0;
   serialPort: string;
+  verbosity: integer;
+
   DisableDWENfuse: boolean = false;
-  verbose: boolean = false;
+//  verbose: boolean = false;
+  logger: TLogger;
 
 procedure printHelp;
 begin
@@ -40,8 +43,13 @@ begin
   WriteLn('-I, -i, --ispenable');
   WriteLn('Temporarily disable DWEN fuse to enable ISP functionality and exit.');
   WriteLn('');
-  WriteLn('-V, -v, --verbose');
-  WriteLn('Enable verbose debug output.');
+  WriteLn('-V <level>, -v <level>, --verbose=<level>');
+  WriteLn('Enable verbose debug output.  Verbosity levels:');
+  WriteLn('  0 = No logging');
+  WriteLn('  1 = Log basic information (default)');
+  WriteLn('  2 = Log debugWire information');
+  WriteLn('  4 = Log remote serial protocol communication');
+  WriteLn('  Verbosity levels can be combined, e.g. 3 = Log basic + debugWire information');
   WriteLn('');
   WriteLn('-H, -h, -?, --help');
   WriteLn('Display this help and exit.');
@@ -99,7 +107,7 @@ begin
   opts[4].Value := 'I';
 
   opts[5].Flag := nil;
-  opts[5].Has_arg := 0;
+  opts[5].Has_arg := 1;
   opts[5].Name := 'verbose';
   opts[5].Value := 'V';
 
@@ -109,9 +117,10 @@ begin
   opts[6].Value := #0;
 
   serialPort := '';
+  logger := TLogger.Create;
 
   repeat
-    c := GetLongOpts('S:s:B:b:T:t:Hh?IiVv', @opts[0], ID);
+    c := GetLongOpts('S:s:B:b:T:t:Hh?IiV:v:', @opts[0], ID);
     case c of
       'S','s': serialPort := OptArg;
       'B', 'b': baud := StrToInt(OptArg);
@@ -122,7 +131,23 @@ begin
           Halt;
         end;
       'I', 'i': DisableDWENfuse := true;
-      'V', 'v': verbose := true;
+      'V', 'v':
+        begin
+          verbosity := StrToInt(OptArg);
+          if verbosity > 7 then
+            Writeln('Invalid verbosity level, ignoring level')
+          else if verbosity = 0 then
+            logger.NoLogging
+          else
+            begin
+              if (verbosity and 1) = 1 then
+                logger.BasicVerbosity := true;
+              if (verbosity and 2) = 2 then
+                logger.DebugWireVerbosity := true;
+              if (verbosity and 4) = 4 then
+                logger.RSPVerbosity := true;
+            end;
+        end;
     end;
   until c = EndOfOptions;
 
@@ -131,6 +156,8 @@ begin
     WriteLn;
     WriteLn('No serial port specified. This is mandatory.');
     WriteLn;
+    printHelp;
+    logger.Free;
     Halt;
   end;
 
@@ -140,8 +167,7 @@ begin
   end
   else
   begin
-    rspserver := TGdbRspServer.Create(TcpPort);
-    rspserver.VerboseLogging := verbose;
+    rspserver := TGdbRspServer.Create(TcpPort, logger);
 
     // Check if a debugwire connection is available over serial
     if rspserver.SerialConnect(serialPort, baud) then
@@ -151,5 +177,6 @@ begin
     end;
     WriteLn('Done...');
     rspserver.Free;
+    logger.Free;
   end;
 end.

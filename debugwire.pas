@@ -20,7 +20,7 @@ interface
 {$define debug}
 
 uses
-  serialutils, SysUtils;
+  serialutils, SysUtils, log;
 
 type
   TDeviceInfo = record
@@ -42,7 +42,6 @@ type
     NRRW: integer;       // Start of no read while write section. Before this the CPU can read from NRRW section & write to RWW section.  After this the CPU is halted during a flash write operation.
   end;
 
-  TLog = procedure (s: string) of object;
   { TDebugWire }
 
   TDebugWire = class
@@ -55,16 +54,15 @@ type
     FPC: word;
     FBP: integer;  // Single hardware breakpoint
     FCachedRegs: TBytes; // Cache of R28:R31 which gets changed in some debugwire transactions.
-    FLogger: TLog;
+    FLogger: TLogger;
 
     FOutBuffer: array[0..255] of byte;
     FOutBufCount: integer;
 
-    FLoggingEnabled: boolean;
-
     procedure FLogFile(data: TBytes; count: integer); overload;
     procedure FLogFile(s: string);  overload;
     procedure FLog(s: string);
+    procedure FLogBasic(s: string);
 
     function FBaudScale(data: byte): integer;
     procedure FTimersDisabledProc(val: boolean);
@@ -156,8 +154,7 @@ type
     property BaudRate: integer read FReadBaud write FSetBaud;
     property PC: word read FPC write FPC;
     property BP: integer read FBP write FBP;
-    property OnLog: TLog read FLogger write FLogger;
-    property LoggingEnabled: boolean read FLoggingEnabled write FLoggingEnabled;
+    property OnLog: TLogger read FLogger write FLogger;
 
     // for debugging only
     property Serial: TSerialObj read FSer;
@@ -323,8 +320,14 @@ end;
 
 procedure TDebugWire.FLog(s: string);
 begin
-  if FLoggingEnabled and Assigned(FLogger) then
-    Flogger(s);
+  if Assigned(FLogger) then
+    Flogger.Log(vDebugWire, s);
+end;
+
+procedure TDebugWire.FLogBasic(s: string);
+begin
+  if Assigned(FLogger) then
+    Flogger.Log(vBasic, s);
 end;
 
 function TDebugWire.FBaudScale(data: byte): integer;
@@ -396,7 +399,7 @@ begin
   FSer := TSerialObj.Create;
   FTimersDisabled := false;
   FTimersMask := 0;
-  FLoggingEnabled := false;
+  FLogger := nil;
   FillChar(FDevice, sizeof(FDevice), 0);
   FPC := 0;
   FBP := -1;
@@ -603,18 +606,18 @@ begin
         Result := true;
         FDevice := DeviceInfo[r];
 
-        FLog('Device ID: $' + hexStr(id, 4) + ' ['+FDevice.name+']');
+        FLogBasic('Device ID: $' + hexStr(id, 4) + ' ['+FDevice.name+']');
         if FDevice.flashSize < 8192 then
           FAddrFlag := $10
         else
           FAddrFlag := 0;
       end
       else
-        FLog('Device not found in DeviceInfo list: $' + hexStr(id, 4));
+        FLogBasic('Device not found in DeviceInfo list: $' + hexStr(id, 4));
     end
     else
     begin
-      FLog('Unexpected response for DWGetID - bytes read = ' + IntToStr(r));
+      FLogBasic('Unexpected response for DWGetID - bytes read = ' + IntToStr(r));
     end;
   end;
 end;

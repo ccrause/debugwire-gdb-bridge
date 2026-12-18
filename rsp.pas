@@ -4,7 +4,7 @@ interface
 
 uses
   {$ifdef unix}cthreads,{$endif}
-  Classes, SysUtils, ssockets, debugwire, bpmanager;
+  Classes, SysUtils, ssockets, debugwire, bpmanager, log;
 
 type
 
@@ -26,7 +26,7 @@ type
     FClientStream: TSocketStream;
     FDebugWire: TDebugWire;
     FDebugState: TDebugState;
-    FLogger: TLog;
+    FLogger: TLogger;
     FBPManager: TBPManager;
     FLastCmd: string;  // in case a resend is required;
     FFlashWriteBuffer: array of TFlashWriteBuffer;
@@ -35,7 +35,6 @@ type
     {$endif}
     FLoggingEnabled: boolean;
     procedure FLog(s: string);
-    procedure FLoggingEnabledProc(val: boolean);
     function gdb_fieldSepPos(cmd: string): integer;
     procedure gdb_response(s: string);
     procedure gdb_response(data: TBytes);
@@ -68,9 +67,8 @@ type
     function HexDecode(hexcode: string): string;
     procedure HandleRcmd(req: string);
   public
-    constructor Create(AClientStream: TSocketStream; dw: TDebugWire; logger: TLog);
+    constructor Create(AClientStream: TSocketStream; dw: TDebugWire; logger: TLogger);
     procedure Execute; override;
-    property LoggingEnabled: boolean read FLoggingEnabled write FLoggingEnabledProc;
   end;
 
   { TGdbRspServer }
@@ -82,16 +80,15 @@ type
     FDebugWire: TDebugWire;
     FSerialPort: string;
     FBaud: integer;
-    FVerboseLogging: boolean;
+    Flogger: TLogger;
 
     procedure FLog(s: string);
     procedure FActiveThreadOnTerminate(Sender: TObject);
     procedure FAcceptConnection(Sender: TObject; Data: TSocketStream);
     procedure FQueryConnect(Sender: TObject; ASocket: LongInt; var doaccept: Boolean);
   public
-    constructor Create(APort: Word);
+    constructor Create(APort: Word; logger: TLogger);
     function SerialConnect(serialPort: string; baud: integer): boolean; overload;
-    property VerboseLogging: boolean read FVerboseLogging write FVerboseLogging;
   end;
 
 implementation
@@ -110,15 +107,8 @@ end;
 
 procedure TGdbRspThread.FLog(s: string);
 begin
-  if FLoggingEnabled and Assigned(FLogger) then
-    Flogger(s);
-end;
-
-procedure TGdbRspThread.FLoggingEnabledProc(val: boolean);
-begin
-  FLoggingEnabled := val;
-  FBPManager.LoggingEnabled := val;
-  FDebugWire.LoggingEnabled := val;
+  if Assigned(FLogger) then
+    Flogger.Log(vRSP, s);
 end;
 
 function TGdbRspThread.gdb_fieldSepPos(cmd: string): integer;
@@ -862,9 +852,9 @@ begin
               'verbose':
                 begin
                   if cmds[2] = '1' then
-                    Self.LoggingEnabled := true
+                    Self.FLogger.RSPVerbosity := true
                   else if cmds[2] = '0' then
-                    Self.LoggingEnabled := false
+                    Self.FLogger.RSPVerbosity := false
                   else
                     resp := 'E00';
                 end;
@@ -903,7 +893,7 @@ end;
 { TGdbRspThread }
 
 constructor TGdbRspThread.Create(AClientStream: TSocketStream; dw: TDebugWire;
-  logger: TLog);
+  logger: TLogger);
 begin
   inherited Create(false);
   FreeOnTerminate := true;
@@ -912,9 +902,7 @@ begin
   FDebugState := dsPaused;
   FLogger := logger;
   FLoggingEnabled := Assigned(logger);
-  dw.LoggingEnabled := FLoggingEnabled;
   FBPManager := TBPManager.Create(FDebugWire, logger);
-  FBPManager.LoggingEnabled := FLoggingEnabled;
 
   {$IFDEF memorymap}
   if dw.Device.ID > 0 then
@@ -1186,11 +1174,9 @@ end;
 { TGdbRspServer }
 
 procedure TGdbRspServer.FLog(s: string);
-var
-  h, m, sec, ms: word;
 begin
-  DecodeTime(Now, h, m, sec, ms);
-  WriteLn(Format('%.2d:%.2d:%.2d.%.3d  ', [h, m, sec, ms]) + s);
+  if Assigned(Flogger) then
+    Flogger.Log(vBasic, s);
 end;
 
 procedure TGdbRspServer.FActiveThreadOnTerminate(Sender: TObject);
@@ -1205,9 +1191,8 @@ begin
   if not FActiveThreadRunning then
   begin
     FLog('Incoming connection from ' + AddrToString(Data.RemoteAddress));
-    FActiveThread := TGdbRspThread.Create(Data, FDebugWire, @self.FLog);
+    FActiveThread := TGdbRspThread.Create(Data, FDebugWire, Flogger);
     FActiveThread.OnTerminate := @FActiveThreadOnTerminate;
-    FActiveThread.LoggingEnabled := VerboseLogging;
     FActiveThreadRunning := true;
   end
   else
@@ -1231,7 +1216,7 @@ begin
   end;
 end;
 
-constructor TGdbRspServer.Create(APort: Word);
+constructor TGdbRspServer.Create(APort: Word; logger: TLogger);
 begin
   inherited Create(APort);
   { On posix, ReuseAddress must be set to ensure socket can be re-opened
@@ -1241,8 +1226,9 @@ begin
   OnConnectQuery := @FQueryConnect;
   FActiveThreadRunning := false;
 
+  Flogger := logger;
   FDebugWire := TDebugWire.Create;
-  FDebugWire.OnLog := @FLog;
+  FDebugWire.OnLog := Flogger;
 end;
 
 function TGdbRspServer.SerialConnect(serialPort: string; baud: integer): boolean;
@@ -1250,7 +1236,6 @@ begin
   Result := (serialPort <> '');
   if Result then
   begin
-    FDebugWire.LoggingEnabled := VerboseLogging;
     Result := FDebugWire.Connect(serialPort, baud);
     if Result then
     begin
